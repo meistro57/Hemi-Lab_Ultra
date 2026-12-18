@@ -247,6 +247,25 @@
       .top .pill span { display: none; }
     }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+    /* Resonance chamber: visual controls are separate from audio controls. */
+    .stage, body.light .stage { background: #0b0911; border-color: rgba(242,169,59,.32); }
+    .stage-label { z-index: 1; color: #e4cba8; letter-spacing: .10em; max-width: 61%; line-height: 1.5; }
+    .stage-state, .breath { z-index: 1; }
+    .stage.visual-still .dot.on { animation: none; }
+    .visual-console { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; }
+    .visual-select { display: flex; flex: 1 1 168px; align-items: center; gap: 8px; min-width: 0; }
+    .visual-select label { font: 11px 'JetBrains Mono', monospace; color: var(--muted); white-space: nowrap; }
+    .visual-select select { min-width: 0; flex: 1; min-height: 38px; border: 1px solid var(--line-hi); border-radius: 10px; padding: 6px 10px; color: var(--ink); background: var(--bg); font-size: 13px; }
+    .visual-console button { min-height: 38px; padding: 6px 12px; border: 1px solid var(--line-hi); border-radius: 10px; background: var(--panel-2); color: var(--ink); font-size: 12px; cursor: pointer; }
+    .visual-console button[aria-pressed="true"] { border-color: var(--violet); color: var(--violet-2); }
+    .visual-note { font-size: 11.5px; line-height: 1.5; color: var(--muted); margin: 7px 2px 0; }
+    #visualFull { flex: 0 0 auto; }
+    .stage:fullscreen { width: 100vw; height: 100vh; max-height: none; aspect-ratio: auto; border: 0; border-radius: 0; }
+    @media(max-width:480px) { .visual-select { flex-basis: 100%; } .visual-console button { flex: 1; } .stage-label { font-size: 10px; } }
+
+    .visual-full-controls { display: none; }
+    .stage:fullscreen .visual-full-controls { display: flex; position: absolute; right: 16px; bottom: 18px; gap: 8px; z-index: 2; }
+    .visual-full-controls button { color: #f6e9d2; background: #14101be8; border: 1px solid #f2a93b88; border-radius: 9px; min-height: 40px; padding: 8px 12px; font-size: 12px; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -280,10 +299,16 @@
       <section class="card chamber" aria-label="Session">
         <div class="stage">
           <canvas id="scope" aria-hidden="true"></canvas>
-          <span class="stage-label">Left × Right</span>
+          <span class="stage-label" id="visualLabel">Resonance field</span>
           <span class="stage-state"><span class="dot" id="stateDot"></span><span id="stateText">Ready</span></span>
+          <div class="visual-full-controls"><button id="visualFullscreenMotion" type="button" aria-pressed="false">Pause visuals</button><button id="visualExit" type="button">Exit full screen</button></div>
           <div class="breath" id="breath" aria-live="polite"><b id="breathText">Breathe in</b><div class="bar"><span id="breathBar"></span></div></div>
         </div>
+        <div class="visual-console" aria-label="Visual controls">
+          <div class="visual-select"><label for="visualMode">View</label><select id="visualMode"><option value="resonance">Resonance field</option><option value="cymatic">Cymatic plate</option><option value="stereo">Stereo scope</option></select></div>
+          <button id="visualMotion" type="button" aria-pressed="false">Pause visuals</button><button id="visualFull" type="button">Full screen</button>
+        </div>
+        <p class="visual-note" id="visualNote">Illustrative geometry shaped by the beat setting and breath guide. Not a measured energy field.</p>
         <div class="readouts">
           <div class="ro l"><small>Left ear</small><b id="roL">100 Hz</b></div>
           <div class="ro r"><small>Right ear</small><b id="roR">107.5 Hz</b></div>
@@ -384,7 +409,7 @@
 
             <label class="tg"><input type="checkbox" id="entropyMode"><b>Entropy wander</b><small>Lets the tones wander a little at random every few seconds, then pulls them back.</small></label>
 
-            <label class="tg"><input type="checkbox" id="rebalMode" checked><b>REBAL shield</b><small>Shows the resonant energy balloon around the beat on screen.</small></label>
+            <label class="tg"><input type="checkbox" id="rebalMode" checked><b>REBAL shield</b><small>Adds an illustrative geometric boundary to the resonance and cymatic views.</small></label>
 
             <label class="tg"><input type="checkbox" id="breathMode"><b>Breath coach</b><small>Paces your breathing on screen while the session runs.</small></label>
             <div class="sub" id="breathSub"><div class="ctl"><div class="ctl-top"><label for="breathPattern">Pattern</label></div>
@@ -1084,62 +1109,169 @@
     });
 
     // ===================================================================
-    //  the scope: L/R Lissajous inside a hex REBAL shield
+    //  Resonance chamber. Stylised geometric art; only Stereo scope reads
+    //  actual audio. No audio graph, gain, playback or EEG changes.
     // ===================================================================
-    const cv = $('scope'), g2 = cv.getContext('2d');
-    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let bufL = null, bufR = null;
-    function sizeCanvas() { const r = cv.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); cv.width = Math.round(r.width * d); cv.height = Math.round(r.height * d); }
-    function hexPath(cx, cy, r, rot = 0) { g2.beginPath(); for (let i = 0; i < 6; i++) { const a = rot + Math.PI / 6 + i * Math.PI / 3; const x = cx + r * Math.cos(a), y = cy + r * Math.sin(a); i ? g2.lineTo(x, y) : g2.moveTo(x, y); } g2.closePath(); }
-    function paintRebal() { /* drawn each frame; this exists so restore() can trigger a repaint when idle */ }
-    let lastT = performance.now(), spin = 0;
-    function frame(t) {
-      const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
-      const W = cv.width, H = cv.height, cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.36;
-      g2.clearRect(0, 0, W, H);
-      // breath level eases toward its target over the phase length
-      const k = clamp((t - S.breathT0) / S.breathDur, 0, 1); const ease = 0.5 - 0.5 * Math.cos(Math.PI * k);
-      S.breathLevel = (S.breathFrom ?? 0.5) + (S.breathTarget - (S.breathFrom ?? 0.5)) * ease;
-      const scale = 0.86 + S.breathLevel * 0.2;
-      if (!reduce) spin += dt * (S.playing ? 0.12 : 0.03);
-
-      // REBAL shield: nested hex rings
-      if ($('rebalMode').checked) {
-        for (let i = 4; i >= 1; i--) {
-          const r = R * scale * (0.62 + i * 0.12);
-          hexPath(cx, cy, r, (i % 2 ? spin : -spin) * (0.5 + i * 0.15));
-          g2.strokeStyle = i % 2 ? `rgba(242,169,59,${S.playing ? 0.16 + i * 0.05 : 0.08 + i * 0.02})` : `rgba(185,160,245,${S.playing ? 0.14 + i * 0.04 : 0.06 + i * 0.02})`;
-          g2.lineWidth = Math.max(1, W / 420); g2.stroke();
-        }
-        const glow = g2.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * scale * 1.15);
-        glow.addColorStop(0, S.playing ? 'rgba(242,169,59,0.16)' : 'rgba(242,169,59,0.06)');
-        glow.addColorStop(0.7, 'rgba(155,123,234,0.06)'); glow.addColorStop(1, 'rgba(0,0,0,0)');
-        g2.fillStyle = glow; g2.fillRect(0, 0, W, H);
-      }
-
-      // Lissajous of left ear (x) vs right ear (y). The figure turns at exactly the beat rate.
-      if (S.playing && S.anL) {
-        const n = S.anL.fftSize;
-        if (!bufL || bufL.length !== n) { bufL = new Float32Array(n); bufR = new Float32Array(n); }
-        S.anL.getFloatTimeDomainData(bufL); S.anR.getFloatTimeDomainData(bufR);
-        let peak = 0.0001; for (let i = 0; i < n; i += 4) peak = Math.max(peak, Math.abs(bufL[i]), Math.abs(bufR[i]));
-        const amp = (R * 0.78 * scale) / Math.max(peak, 0.25);
-        g2.save(); g2.translate(cx, cy); g2.rotate(Math.PI / 4);
-        g2.beginPath();
-        for (let i = 0; i < n; i += 2) { const x = bufL[i] * amp, y = -bufR[i] * amp; i ? g2.lineTo(x, y) : g2.moveTo(x, y); }
-        g2.strokeStyle = 'rgba(255,210,122,0.85)'; g2.lineWidth = Math.max(1.2, W / 360);
-        g2.shadowColor = 'rgba(242,169,59,0.9)'; g2.shadowBlur = W / 40; g2.stroke();
-        g2.restore();
-      } else {
-        // idle: a quiet honey core
-        hexPath(cx, cy, R * 0.32 * scale, spin);
-        g2.fillStyle = 'rgba(242,169,59,0.12)'; g2.fill();
-        g2.strokeStyle = 'rgba(242,169,59,0.5)'; g2.lineWidth = Math.max(1, W / 420); g2.stroke();
-        g2.fillStyle = 'rgba(246,233,210,0.7)'; g2.font = `500 ${Math.round(W / 34)}px "JetBrains Mono", monospace`; g2.textAlign = 'center';
-        g2.fillText('press Begin', cx, cy + R * 0.32 * scale + W / 16);
-      }
-      requestAnimationFrame(frame);
+    const cv = $('scope'), g2 = cv.getContext('2d'), stageVisual = cv.parentElement;
+    const motionPref = matchMedia('(prefers-reduced-motion: reduce)');
+    let visualMotion = !motionPref.matches, dirtyVisual = true, visualTime = 0, lastPaint = -Infinity, lastT = performance.now(), lastKey = '';
+    let bufL = null, bufR = null, frozenSignal = null, lastPlaying = false;
+    const TAU = Math.PI * 2, fract = x => x - Math.floor(x), noise = x => fract(Math.sin(x * 127.1 + 311.7) * 43758.5453123);
+    const paletteVisual = ['255,191,108', '183,151,246', '112,209,226'];
+    const moteSeeds = Array.from({length: 180}, (_, i) => [noise(i+11), noise(i+531), noise(i+2301)]);
+    const nodeCache = new Map();
+    function sizeCanvas() {
+      if (!g2) return;
+      const r = cv.getBoundingClientRect(), d = Math.min(1.75, devicePixelRatio || 1), w = Math.max(1, Math.round(r.width * d)), h = Math.max(1, Math.round(r.height * d));
+      if (w !== cv.width || h !== cv.height) { cv.width = w; cv.height = h; }
+      dirtyVisual = true;
     }
+    function paintRebal() { dirtyVisual = true; } // restore() can invalidate the still frame
+    function setVisualMotion(on) {
+      visualMotion = !!on; dirtyVisual = true; frozenSignal = null;
+      $('visualMotion').textContent = visualMotion ? 'Pause visuals' : 'Resume visuals';
+      $('visualMotion').setAttribute('aria-pressed', String(!visualMotion));
+      stageVisual.classList.toggle('visual-still', !visualMotion);
+      $('visualFullscreenMotion').textContent = visualMotion ? 'Pause visuals' : 'Resume visuals';
+      $('visualFullscreenMotion').setAttribute('aria-pressed', String(!visualMotion));
+    }
+    const visualModes = {
+      resonance: ['Resonance field', 'Illustrative geometry shaped by the beat setting and breath guide. Not a measured energy field.'],
+      cymatic: ['Cymatic-inspired plate', 'Illustrative standing-wave nodal patterns selected by the beat setting. Not measured vibration.'],
+      stereo: ['Stereo scope', 'Live left/right audio analyser while playing; a tone preview when idle. Pausing visuals freezes the trace.']
+    };
+    function updateVisualMode() {
+      const mode = visualModes[$('visualMode').value] || visualModes.resonance;
+      $('visualLabel').textContent = mode[0];
+      $('visualNote').textContent = mode[1];
+      dirtyVisual = true; frozenSignal = null;
+    }
+    $('visualMode').addEventListener('change', updateVisualMode);
+    $('visualMotion').addEventListener('click', () => setVisualMotion(!visualMotion));
+    $('visualFullscreenMotion').addEventListener('click', () => setVisualMotion(!visualMotion));
+    $('visualExit').addEventListener('click', () => document.exitFullscreen?.().catch(()=>{}));
+    motionPref.addEventListener?.('change', e => setVisualMotion(!e.matches));
+    $('visualFull').disabled = !stageVisual.requestFullscreen;
+    $('visualFull').addEventListener('click', () => {
+      if (document.fullscreenElement === stageVisual) document.exitFullscreen?.().catch(()=>{});
+      else stageVisual.requestFullscreen?.().catch(()=>{});
+    });
+    document.addEventListener('fullscreenchange', () => { sizeCanvas(); $('visualFull').textContent = document.fullscreenElement === stageVisual ? 'Exit full screen' : 'Full screen'; });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(sizeCanvas).observe(stageVisual);
+    $('rebalMode').addEventListener('change', paintRebal);
+    // Quiet, fixed-luminance atmosphere. Never modulate screen brightness at beat frequency.
+    function backdrop(W,H,cx,cy,R) {
+      g2.fillStyle='#080810'; g2.fillRect(0,0,W,H);
+      const bg=g2.createRadialGradient(cx,cy,R*.05,cx,cy,R*1.55);
+      bg.addColorStop(0,'#282033'); bg.addColorStop(.38,'#171426'); bg.addColorStop(.78,'#0b1020'); bg.addColorStop(1,'#080810');
+      g2.fillStyle=bg; g2.fillRect(0,0,W,H);
+      for(let i=0;i<70;i++){const [x,y,z]=moteSeeds[i];g2.fillStyle='rgba(218,203,246,'+(.07+z*.13)+')';g2.beginPath();g2.arc(x*W,y*H,Math.max(.45,R*(.0012+z*.002)),0,TAU);g2.fill();}
+    }
+    function trace(points, rgb, alpha, width, glow=0) {
+      if(!points.length) return; g2.beginPath();g2.moveTo(points[0][0],points[0][1]);
+      for(let i=1;i<points.length;i++)g2.lineTo(points[i][0],points[i][1]);
+      g2.lineWidth=width;g2.strokeStyle='rgba('+rgb+','+alpha+')';g2.shadowBlur=glow;g2.shadowColor='rgba('+rgb+',.48)';g2.stroke();g2.shadowBlur=0;
+    }
+    function orbitPoint(u,v,cx,cy,R,beat,t,breath) {
+      const lobe=3+Math.floor(beat/12),wave=.92+.09*Math.cos(lobe*u+v+t*.24);
+      const big=.66,small=.24*wave,rad=big+small*Math.cos(v),px=rad*Math.cos(u),py=rad*Math.sin(u),pz=small*Math.sin(v);
+      const tilt=.87, y=py*Math.cos(tilt)-pz*Math.sin(tilt),z=py*Math.sin(tilt)+pz*Math.cos(tilt);
+      const rot=-.18+.10*Math.sin(t*.12),x2=px*Math.cos(rot)-y*Math.sin(rot),y2=px*Math.sin(rot)+y*Math.cos(rot),p=1/(1+z*.18);
+      return [cx+x2*R*p*breath, cy+y2*R*p*breath, z];
+    }
+    function drawShield(cx,cy,R,t,breath) {
+      if(!$('rebalMode').checked)return;
+      for(let i=0;i<3;i++){
+        const a=[]; for(let j=0;j<=6;j++){const angle=TAU*j/6+Math.PI/6+t*.018*(i%2?-1:1);a.push([cx+Math.cos(angle)*R*(.92+i*.085)*breath,cy+Math.sin(angle)*R*(.92+i*.085)*breath]);}
+        trace(a,paletteVisual[i%2],.15-i*.035,Math.max(.8,R*.002));
+      }
+      g2.strokeStyle='rgba(255,213,145,.08)';g2.lineWidth=Math.max(.8,R*.002);g2.beginPath();g2.arc(cx,cy,R*1.13*breath,0,TAU);g2.stroke();
+    }
+    function resonance(cx,cy,R,beat,t,breath) {
+      drawShield(cx,cy,R,t,breath);
+      const aura=g2.createRadialGradient(cx,cy,R*.12,cx,cy,R*.95);aura.addColorStop(0,'rgba(100,155,220,.025)');aura.addColorStop(.5,'rgba(147,99,255,.07)');aura.addColorStop(.78,'rgba(242,169,59,.06)');aura.addColorStop(1,'rgba(242,169,59,0)');g2.fillStyle=aura;g2.fillRect(cx-R,cy-R,R*2,R*2);
+      g2.lineJoin='round';g2.lineCap='round';
+      for(let group=0;group<2;group++)for(let k=0;k<13;k++){
+        const pts=[],offset=(k/13)*TAU+group*.27+t*(group?-.19:.16);
+        for(let j=0;j<=144;j++){const u=j/144*TAU;const v=u*(group?-3:3)+offset;pts.push(orbitPoint(u,v,cx,cy,R,beat,t,breath));}
+        const rgb=paletteVisual[group];
+        trace(pts,rgb,.075,R*.018);trace(pts,rgb,.29+(k%4===0?.13:0),Math.max(1,R*.004),R*.022);
+      }
+      for(let k=0;k<7;k++){
+        const ring=[];for(let j=0;j<=144;j++){const u=j/144*TAU;ring.push(orbitPoint(u,k*TAU/7+t*.15,cx,cy,R,beat,t,breath));}
+        trace(ring,paletteVisual[2],.11,R*.003);
+      }
+      for(let i=0;i<moteSeeds.length;i++){const [a,b,c]=moteSeeds[i],u=a*TAU+t*(.07+b*.08),p=orbitPoint(u,b*TAU+u*2+t*.21,cx,cy,R,beat,t,breath),rad=Math.max(.8,R*(.0025+c*.004));g2.fillStyle='rgba('+paletteVisual[i%3]+','+(.28+c*.44)+')';g2.beginPath();g2.arc(p[0],p[1],rad,0,TAU);g2.fill();}
+      const core=g2.createRadialGradient(cx,cy,0,cx,cy,R*.23);core.addColorStop(0,'rgba(255,226,174,.16)');core.addColorStop(.45,'rgba(185,160,245,.07)');core.addColorStop(1,'rgba(185,160,245,0)');g2.fillStyle=core;g2.fillRect(cx-R*.24,cy-R*.24,R*.48,R*.48);
+    }
+    // A bounded, idealised square-plate family: cos(m pi x)cos(n pi y) -
+    // cos(n pi x)cos(m pi y). Draw zero contours, not an acoustic simulation.
+    function plateNodes(m,n) {
+      const key=m+':'+n;if(nodeCache.has(key))return nodeCache.get(key);
+      const N=64,v=new Float32Array((N+1)*(N+1)),lines=[],grains=[],level=(x,y)=>Math.cos(m*Math.PI*x)*Math.cos(n*Math.PI*y)-Math.cos(n*Math.PI*x)*Math.cos(m*Math.PI*y);
+      for(let y=0;y<=N;y++)for(let x=0;x<=N;x++)v[y*(N+1)+x]=level(x/N,y/N);
+      for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+        const p=[[x,y],[x+1,y],[x+1,y+1],[x,y+1]],a=p.map(([i,j])=>v[j*(N+1)+i]),cross=[];
+        for(let e=0;e<4;e++){const q=(e+1)%4;if((a[e]<=0)===(a[q]<=0))continue;const f=a[e]/(a[e]-a[q]);cross.push([(p[e][0]+f*(p[q][0]-p[e][0]))/N,(p[e][1]+f*(p[q][1]-p[e][1]))/N]);}
+        for(let i=0;i+1<cross.length;i+=2)lines.push([cross[i],cross[i+1]]);
+      }
+      for(let i=0;i<6500;i++){const x=noise(i+.17),y=noise(i+718.7),a=Math.abs(level(x,y));if(a<.085)grains.push([x,y,noise(i+191.2)]);}
+      const data={lines,grains};nodeCache.set(key,data);return data;
+    }
+    function cymatic(cx,cy,R,beat,t,breath){
+      const modes=[[1,2],[2,3],[2,5],[3,4],[3,6],[4,5],[4,7],[5,6]],index=Math.min(modes.length-1,Math.floor(beat/5.7)),[m,n]=modes[index],data=plateNodes(m,n),side=R*1.44*breath;
+      g2.save();g2.translate(cx,cy);g2.rotate(-.075);
+      const plate=g2.createLinearGradient(-side/2,-side/2,side/2,side/2);plate.addColorStop(0,'#292035');plate.addColorStop(.5,'#171526');plate.addColorStop(1,'#20162a');g2.fillStyle=plate;g2.fillRect(-side/2,-side/2,side,side);
+      g2.strokeStyle='rgba(242,169,59,.5)';g2.lineWidth=Math.max(1,R*.006);g2.strokeRect(-side/2,-side/2,side,side);
+      const map=a=>[(a[0]-.5)*side,(a[1]-.5)*side];
+      g2.beginPath();for(const seg of data.lines){const a=map(seg[0]),b=map(seg[1]);g2.moveTo(...a);g2.lineTo(...b);}g2.lineWidth=R*.012;g2.strokeStyle='rgba(255,182,100,.13)';g2.stroke();g2.lineWidth=Math.max(1,R*.0035);g2.strokeStyle='rgba(255,213,137,.8)';g2.stroke();
+      for(const [x,y,z] of data.grains){const delta=R*.0018*Math.sin(t*.24+z*TAU),a=(x-.5)*side+delta,b=(y-.5)*side+delta;g2.fillStyle='rgba('+paletteVisual[z>.8?1:0]+','+(.27+z*.53)+')';g2.beginPath();g2.arc(a,b,Math.max(.65,R*(.0015+z*.003)),0,TAU);g2.fill();}
+      g2.restore();drawShield(cx,cy,R,t,breath);
+      g2.fillStyle='rgba(223,204,177,.76)';g2.font=Math.max(11,R*.043)+'px "JetBrains Mono", monospace';g2.textAlign='center';g2.fillText('ILLUSTRATIVE MODE  '+m+' × '+n,cx,cy+R*.95,2*R);
+    }
+    function signalData(base,beat,t) {
+      if(!visualMotion&&frozenSignal)return frozenSignal;
+      let left,right,live=Boolean(S.playing&&S.anL&&S.anR);
+      if(live){
+        const n=S.anL.fftSize;if(!bufL||bufL.length!==n){bufL=new Float32Array(n);bufR=new Float32Array(n);}
+        S.anL.getFloatTimeDomainData(bufL);S.anR.getFloatTimeDomainData(bufR);
+        left=bufL;right=bufR;
+      }else{
+        const n=384;left=new Float32Array(n);right=new Float32Array(n);
+        const cycles=clamp(base/55,2,10);for(let i=0;i<n;i++){const x=i/(n-1)*TAU*cycles;left[i]=.6*Math.sin(x+t*.2);right[i]=.6*Math.sin(x*(1+beat/base)+.6+t*.15);}
+      }
+      const signal={left,right,live};if(!visualMotion)frozenSignal={left:Float32Array.from(left),right:Float32Array.from(right),live};return signal;
+    }
+    function stereo(cx,cy,R,base,beat,t){
+      const {left,right,live}=signalData(base,beat,t),n=Math.min(left.length,right.length);
+      const extent=R*.88,mid=cy-R*.13;
+      g2.lineWidth=Math.max(.8,R*.002);g2.strokeStyle='rgba(185,160,245,.13)';
+      for(let i=-4;i<=4;i++){g2.beginPath();g2.moveTo(cx-extent,mid+i*extent/4);g2.lineTo(cx+extent,mid+i*extent/4);g2.moveTo(cx+i*extent/4,mid-extent);g2.lineTo(cx+i*extent/4,mid+extent);g2.stroke();}
+      let peak=.05;for(let i=0;i<n;i+=4)peak=Math.max(peak,Math.abs(left[i]),Math.abs(right[i]));
+      const amp=R*.53/Math.max(.25,peak),pts=[];for(let i=0;i<n;i+=2)pts.push([cx+left[i]*amp,mid-right[i]*amp]);
+      trace(pts,paletteVisual[1],.14,R*.025);trace(pts,paletteVisual[0],.88,Math.max(1.1,R*.005),R*.02);
+      for(let channel=0;channel<2;channel++){const vals=channel?right:left,a=[],y=cy+R*(channel?.84:.57);for(let j=0;j<Math.min(380,n);j++){const i=Math.min(n-1,Math.floor(j*n/Math.min(380,n)));a.push([cx-extent+2*extent*j/(Math.min(380,n)-1),y-vals[i]*R*.10/Math.max(.25,peak)]);}trace(a,paletteVisual[channel],.78,Math.max(1,R*.004));}
+      g2.fillStyle='rgba(223,204,177,.8)';g2.font=Math.max(11,R*.041)+'px "JetBrains Mono", monospace';g2.textAlign='center';g2.fillText(live?(visualMotion?'LIVE AUDIO ANALYSER':'FROZEN AUDIO TRACE'):'TONE PREVIEW',cx,cy-R*.92,2*R);
+    }
+    function frame(t) {
+      requestAnimationFrame(frame);
+      const dt=clamp((t-lastT)/1000,0,.1);lastT=t;
+      const k=clamp((t-S.breathT0)/Math.max(1,S.breathDur),0,1),ease=.5-.5*Math.cos(Math.PI*k);
+      S.breathLevel=(S.breathFrom??.5)+(S.breathTarget-(S.breathFrom??.5))*ease; // retain original breath timing
+      if(!g2||document.hidden||!cv.width||!cv.height)return;
+      const f=effective(),base=visualMotion?f.base:clamp(+$('baseFreq').value,20,1500),beat=visualMotion?f.beat:clamp(+$('beatFreq').value,.3,45),
+        mode=$('visualMode').value,key=[mode,base.toFixed(1),beat.toFixed(1),S.playing,$('rebalMode').checked,cv.width,cv.height].join('|');
+      if(key!==lastKey){dirtyVisual=true;lastKey=key;if(mode==='stereo'&&(!S.playing||lastPlaying!==S.playing))frozenSignal=null;lastPlaying=S.playing;}
+      if(!visualMotion&&!dirtyVisual)return;
+      if(t-lastPaint<33&&!dirtyVisual)return;lastPaint=t;dirtyVisual=false;
+      if(visualMotion)visualTime+=Math.min(.06,dt)*2; // gentle, independent of beat rate
+      const W=cv.width,H=cv.height,cx=W/2,cy=H*.48,R=Math.min(W,H)*.40,breath=visualMotion?.94+S.breathLevel*.09:1;
+      backdrop(W,H,cx,cy,R);
+      if(mode==='cymatic')cymatic(cx,cy,R,beat,visualTime,breath);
+      else if(mode==='stereo')stereo(cx,cy,R,base,beat,visualTime);
+      else resonance(cx,cy,R,beat,visualTime,breath);
+    }
+    updateVisualMode();setVisualMotion(visualMotion);
 
     // ===================================================================
     //  theme, keyboard, boot
@@ -1172,3 +1304,4 @@
   </script>
 </body>
 </html>
+
